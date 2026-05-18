@@ -39,34 +39,32 @@ Key properties:
 
 ## Architecture
 
-![Architecture](docs/architecture.svg)
+```mermaid
+graph TB
+    subgraph LAN["Local Network"]
+        subgraph A["Machine A"]
+            AX["chat.exe\nAES-256-GCM encrypt/decrypt"]
+            AH["data/messages.enc\nencrypted history"]
+            AC["config.js"]
+        end
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                     LOCAL NETWORK                       │
-│                                                         │
-│   Machine A                         Machine B           │
-│  ┌──────────────┐                 ┌──────────────┐      │
-│  │  chat.exe    │                 │  chat.exe    │      │
-│  │              │    ciphertext   │              │      │
-│  │  AES-256-GCM │◄───────────────►│  AES-256-GCM │      │
-│  │  encrypt     │                 │  decrypt     │      │
-│  │              │                 │              │      │
-│  │  data/       │                 │  data/       │      │
-│  │  messages.enc│                 │  messages.enc│      │
-│  └──────┬───────┘                 └──────┬───────┘      │
-│         │                               │               │
-│         └──────────────┬────────────────┘               │
-│                        │                                │
-│               ┌────────▼────────┐                       │
-│               │   Relay Server  │                       │
-│               │   (blind TCP)   │                       │
-│               │                 │                       │
-│               │  forwards only  │                       │
-│               │  no decryption  │                       │
-│               │  no storage     │                       │
-│               └─────────────────┘                       │
-└─────────────────────────────────────────────────────────┘
+        subgraph B["Machine B"]
+            BX["chat.exe\nAES-256-GCM encrypt/decrypt"]
+            BH["data/messages.enc\nencrypted history"]
+            BC["config.js"]
+        end
+
+        subgraph S["Relay Server"]
+            SR["blind TCP relay\nno decrypt · no storage"]
+        end
+
+        AX -- "ciphertext" --> SR
+        SR -- "ciphertext" --> BX
+    end
+
+    KEY["shared secret key\n(entered at runtime, never saved)"]
+    KEY -.-> AX
+    KEY -.-> BX
 ```
 
 ### Component Map
@@ -118,56 +116,39 @@ Key properties:
 
 ## Message Flow
 
-![Message Flow](docs/message-flow.svg)
+```mermaid
+sequenceDiagram
+    participant A as Machine A
+    participant S as Relay Server
+    participant B as Machine B
 
-```
-User types a message and presses Enter
-        │
-        ▼
-  inputManager captures raw input
-        │
-        ▼
-  message is validated (length, type)
-        │
-        ▼
-  payload is encrypted with AES-256-GCM
-  { user, message, time }  →  ciphertext
-        │
-        ▼
-  ciphertext is written to local messages.enc
-        │
-        ▼
-  ciphertext is sent over TCP to relay server
-        │
-        ▼
-  relay server broadcasts raw ciphertext to all other peers
-        │
-        ▼
-  receiving machine decrypts with its own key
-        │
-        ▼
-  decrypted message is saved to local messages.enc
-        │
-        ▼
-  message is rendered in the terminal
-  Windows toast notification is fired
+    Note over A: User types message + Enter
+    Note over A: Validate input
+    Note over A: Encrypt with AES-256-GCM
+    Note over A: Save to messages.enc
+
+    A->>S: ciphertext (TCP)
+    S->>B: ciphertext (TCP)
+
+    Note over B: Decrypt with AES-256-GCM
+    Note over B: Save to messages.enc
+    Note over B: Render in terminal
+    Note over B: Fire toast notification
 ```
 
-### Alert Flow (`:alert`)
+### Alert Flow (`:alert <message>`)
 
-```
-Sender types :alert <message>
-        │
-        ▼
-  plain-text JSON packet { type: "alert", user, message, time }
-  is sent to relay server  (no encryption -- no sensitive data)
-        │
-        ▼
-  relay broadcasts to peer
-        │
-        ▼
-  receiver shows a Windows MessageBox popup dialog
-  (non-blocking -- terminal stays usable)
+```mermaid
+sequenceDiagram
+    participant A as Machine A
+    participant S as Relay Server
+    participant B as Machine B
+
+    Note over A: User types :alert <message>
+    A->>S: plain JSON { type: "alert", user, message, time }
+    S->>B: plain JSON (broadcast)
+    Note over B: Windows MessageBox popup dialog
+    Note over B: (terminal stays usable)
 ```
 
 ---
