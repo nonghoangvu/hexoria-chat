@@ -1,0 +1,16 @@
+{
+  "name": "terminal-chat",
+  "version": "1.0.0",
+  "main": "app/app.js",
+  "bin": "app/app.js",
+  "dependencies": {
+    "node-notifier": "^10.0.1"
+  },
+  "pkg": {
+    "targets": ["node18-win-x64"],
+    "outputPath": "dist",
+    "assets": [
+      "node_modules/node-notifier/vendor/**"
+    ]
+  }
+}

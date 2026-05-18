@@ -1,0 +1,62 @@
+<svg width="680" height="440" viewBox="0 0 680 440" xmlns="http://www.w3.org/2000/svg" role="img" font-family:system-ui,sans-serif">
+  <title>Terminal Chat — Message Flow</title>
+  <desc>Step-by-step flow showing how a message travels from sender through encryption, relay, decryption, and notification on the receiver side.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#888" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Column headers -->
+  <text font-size="14" font-weight="600" x="130" y="36" text-anchor="middle" fill="#085041">Sender (A)</text>
+  <text font-size="14" font-weight="600" x="340" y="36" text-anchor="middle" fill="#633806">Relay server</text>
+  <text font-size="14" font-weight="600" x="550" y="36" text-anchor="middle" fill="#26215C">Receiver (B)</text>
+
+  <!-- Dividers -->
+  <line x1="235" y1="20" x2="235" y2="420" stroke="#e8e7e0" stroke-width="0.5"/>
+  <line x1="445" y1="20" x2="445" y2="420" stroke="#e8e7e0" stroke-width="0.5"/>
+
+  <!-- Step 1 -->
+  <rect x="54" y="56" width="152" height="44" rx="8" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="130" y="75" text-anchor="middle" fill="#04342C">User types message</text>
+  <text font-size="12" x="130" y="91" text-anchor="middle" fill="#085041">Enter pressed</text>
+
+  <!-- Step 2 -->
+  <rect x="54" y="140" width="152" height="44" rx="8" fill="#9FE1CB" stroke="#0F6E56" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="130" y="159" text-anchor="middle" fill="#04342C">Validate + encrypt</text>
+  <text font-size="12" x="130" y="175" text-anchor="middle" fill="#085041">AES-256-GCM → ciphertext</text>
+
+  <!-- Step 3 -->
+  <rect x="54" y="224" width="152" height="44" rx="8" fill="#D3D1C7" stroke="#5F5E5A" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="130" y="243" text-anchor="middle" fill="#2C2C2A">Save to messages.enc</text>
+  <text font-size="12" x="130" y="259" text-anchor="middle" fill="#444441">local encrypted log</text>
+
+  <!-- Step 4 (relay) -->
+  <rect x="264" y="224" width="152" height="44" rx="8" fill="#FAC775" stroke="#BA7517" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="340" y="243" text-anchor="middle" fill="#412402">Receive ciphertext</text>
+  <text font-size="12" x="340" y="259" text-anchor="middle" fill="#633806">broadcast to all peers</text>
+
+  <!-- Step 5 (B decrypt) -->
+  <rect x="474" y="224" width="152" height="44" rx="8" fill="#AFA9EC" stroke="#534AB7" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="550" y="243" text-anchor="middle" fill="#26215C">Decrypt message</text>
+  <text font-size="12" x="550" y="259" text-anchor="middle" fill="#3C3489">save to messages.enc</text>
+
+  <!-- Step 6 (B render) -->
+  <rect x="474" y="308" width="152" height="44" rx="8" fill="#AFA9EC" stroke="#534AB7" stroke-width="0.5"/>
+  <text font-size="14" font-weight="500" x="550" y="327" text-anchor="middle" fill="#26215C">Render + notify</text>
+  <text font-size="12" x="550" y="343" text-anchor="middle" fill="#3C3489">terminal + toast popup</text>
+
+  <!-- Arrows -->
+  <line x1="130" y1="100" x2="130" y2="138" stroke="#888" stroke-width="1" marker-end="url(#arrow)"/>
+  <line x1="130" y1="184" x2="130" y2="222" stroke="#888" stroke-width="1" marker-end="url(#arrow)"/>
+  <line x1="206" y1="246" x2="262" y2="246" stroke="#888" stroke-width="1" marker-end="url(#arrow)"/>
+  <line x1="416" y1="246" x2="472" y2="246" stroke="#888" stroke-width="1" marker-end="url(#arrow)"/>
+  <line x1="550" y1="268" x2="550" y2="306" stroke="#888" stroke-width="1" marker-end="url(#arrow)"/>
+
+  <text font-size="11" x="234" y="238" text-anchor="middle" fill="#aaa">TCP</text>
+  <text font-size="11" x="444" y="238" text-anchor="middle" fill="#aaa">TCP</text>
+
+  <!-- Security note -->
+  <rect x="54" y="390" width="572" height="28" rx="8" fill="none" stroke="#e8e7e0" stroke-width="0.5" stroke-dasharray="4 3"/>
+  <text font-size="11" x="340" y="408" text-anchor="middle" fill="#aaa">Server never sees plaintext · Wrong key = GCM auth tag failure · No silent decryption path</text>
+</svg>
