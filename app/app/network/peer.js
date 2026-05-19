@@ -16,9 +16,9 @@
  *   - The key is never written to disk; it lives in memory only.
  *   - History is local-only: each machine maintains its own messages.enc.
  *
- * Peer command packets (plain JSON, NOT encrypted -- contain no sensitive data):
- *   { type: "clear", user, time }
- *   { type: "alert", user, message, time }
+ * Packet format on the wire (every line):
+ *   encrypt(JSON.stringify({ ...payload }))
+ *   Chat messages have no "type" field; commands have a "type" field.
  */
 
 "use strict";
@@ -39,6 +39,9 @@ const { inputManager }     = require("../ui/inputManager");
 
 const SNORE_PATH = path.join(cfg.BASE_DIR, "snoretoast-x64.exe");
 const ICON_PATH  = path.join(cfg.BASE_DIR, "icon.png");
+
+// Module-level socket ref used by handleExit (replaces global.__disconnect)
+let _activeSocket = null;
 
 // Reusable toaster for regular message notifications
 const toaster = new WindowsToaster({
@@ -66,30 +69,45 @@ function buildNotification(msg, senderCfg) {
 
 /**
  * Show a Windows MessageBox popup dialog for :alert commands.
- * Uses PowerShell so no extra dependency is needed.
- * The popup is non-blocking -- it runs in a detached child process
- * so the terminal stays responsive while the dialog is open.
+ *
+ * title/message arrive here already decrypted and authenticated by AES-256-GCM
+ * so only someone with the correct key could have sent them.
+ *
+ * Payload is passed to PowerShell via STDIN, not via argv, so it never
+ * appears in the process command line or Windows ScriptBlock logs.
  *
  * @param {string} title    Dialog title bar text
  * @param {string} message  Dialog body text
  */
 function showAlertPopup(title, message) {
-  // Escape single quotes inside the strings to avoid breaking the PS script
-  const safeTitle   = title.replace(/'/g, "''");
-  const safeMessage = message.replace(/'/g, "''");
+  const clean = (s) =>
+    String(s).replace(/[^\p{L}\p{N}\p{P}\p{Z}]/gu, "").slice(0, 500);
 
+  // Payload goes through stdin -- never appears in argv or command line
+  const payload = JSON.stringify({
+    title:   clean(title),
+    message: clean(message),
+  });
+
+  // Script only reads from stdin, contains no user content
   const script = [
-    "Add-Type -AssemblyName PresentationFramework;",
-    `[System.Windows.MessageBox]::Show('${safeMessage}', '${safeTitle}',`,
-    "'OK', 'Warning');",
-  ].join(" ");
+    "$raw = [Console]::In.ReadToEnd()",
+    "$p   = $raw | ConvertFrom-Json",
+    "Add-Type -AssemblyName PresentationFramework",
+    "[System.Windows.MessageBox]::Show($p.message, $p.title, 'OK', 'Warning')",
+  ].join("; ");
 
-  execFile(
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+
+  const child = execFile(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
     { detached: true, windowsHide: false },
-    () => {} // ignore result
+    () => {}
   );
+
+  child.stdin.write(payload);
+  child.stdin.end();
 }
 
 // Reusable info-box renderer
@@ -136,9 +154,20 @@ function startPeer(currentUser, onConnected) {
 
   // ── Screen helpers ───────────────────────────────────────────────────────
   function drawChatScreen() {
-    console.clear();
+    process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
     process.stdout.write(drawInfoBox(userCfg, ip) + "\n\n");
     renderHistory(currentUser, loadHistory());
+  }
+
+  // ── Send an encrypted packet (any payload object) ────────────────────────
+  function sendEncrypted(payload) {
+    if (!socket || socket.destroyed) return false;
+    try {
+      socket.write(encrypt(JSON.stringify(payload)) + "\n");
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // ── Send a normal chat message ───────────────────────────────────────────
@@ -155,7 +184,7 @@ function startPeer(currentUser, onConnected) {
     };
     try {
       saveMessage(payload);
-      socket.write(encrypt(JSON.stringify(payload)) + "\n");
+      sendEncrypted(payload);
       renderMessage(currentUser, payload);
     } catch {
       renderSystem(t.send_failed, "error");
@@ -165,62 +194,55 @@ function startPeer(currentUser, onConnected) {
   // ── Handle commands typed by the local user ──────────────────────────────
   function handleCmd(line) {
 
-    // :clear -- wipe local history and notify peer
+    // :clear -- wipe local history and notify peer (encrypted)
     if (line === CMD_CLEAR) {
       clearHistory();
-      console.clear();
+      process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
       process.stdout.write(drawInfoBox(userCfg, ip) + "\n\n");
-      if (socket && !socket.destroyed) {
-        socket.write(JSON.stringify({
-          type: "clear",
-          user: currentUser,
-          time: new Date().toLocaleTimeString(),
-        }) + "\n");
-      }
+      sendEncrypted({
+        type: "clear",
+        user: currentUser,
+        time: new Date().toLocaleTimeString(),
+      });
       renderSystem(t.history_cleared, "info");
       return;
     }
 
-    // :alert <message> -- send urgent popup to peer
+    // :alert <message> -- send urgent popup to peer (encrypted)
     if (line.startsWith(CMD_ALERT)) {
       const alertMsg = line.slice(CMD_ALERT.length).trim();
       if (!alertMsg) {
         renderSystem(t.alert_usage, "warn");
         return;
       }
-      if (socket && !socket.destroyed) {
-        socket.write(JSON.stringify({
-          type:    "alert",
-          user:    currentUser,
-          message: alertMsg,
-          time:    new Date().toLocaleTimeString(),
-        }) + "\n");
-      }
+      sendEncrypted({
+        type:    "alert",
+        user:    currentUser,
+        message: alertMsg,
+        time:    new Date().toLocaleTimeString(),
+      });
       renderSystem(t.alert_sent(alertMsg), "info");
       return;
     }
 
-    // Should not reach here -- inputManager filters unknown commands
     renderSystem(t.unknown_cmd(line), "warn");
   }
 
   function handleExit() {
     renderSystem(t.disconnecting, "warn");
-    if (socket && !socket.destroyed) socket.destroy();
+    if (_activeSocket && !_activeSocket.destroyed) _activeSocket.destroy();
     setTimeout(() => process.exit(0), 200);
   }
 
   // ── Handle :clear received from peer ────────────────────────────────────
   function handleRemoteClear() {
     clearHistory();
-    console.clear();
+    process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
     process.stdout.write(drawInfoBox(userCfg, ip) + "\n\n");
     renderSystem(t.history_cleared_remote, "warn");
   }
 
   // ── Handle :alert received from peer ────────────────────────────────────
-  // Shows a Windows MessageBox popup dialog so it interrupts the receiver.
-  // The terminal stays fully usable while the dialog is open.
   function handleRemoteAlert(parsed) {
     const senderCfg  = cfg.users.find(u => u.id === parsed.user);
     const senderName = senderCfg?.displayName ?? parsed.user;
@@ -233,9 +255,8 @@ function startPeer(currentUser, onConnected) {
     writeStatus(`${c.GRAY}  ${t.connecting(attempts, cfg.MAX_RECONNECT_ATTEMPTS)}${c.RESET}`);
 
     socket = net.createConnection({ host: ip, port });
+    _activeSocket = socket;
     let buf = "";
-
-    global.__disconnect = () => { if (socket && !socket.destroyed) socket.destroy(); };
 
     socket.on("connect", () => {
       connected = true;
@@ -257,28 +278,31 @@ function startPeer(currentUser, onConnected) {
         buf = buf.slice(idx + 1);
         if (!packet) continue;
 
-        // ── Peer command packets (plain JSON with a "type" field) ───────────
+        // All packets are encrypted -- decrypt first, then dispatch by type
+        let parsed;
         try {
-          const parsed = JSON.parse(packet);
-          if (parsed.type) {
-            if (parsed.user !== currentUser) {
-              if (parsed.type === "clear") handleRemoteClear();
-              if (parsed.type === "alert") handleRemoteAlert(parsed);
-            }
-            continue;
-          }
-        } catch { /* not a control packet -- fall through to decrypt */ }
+          parsed = JSON.parse(decrypt(packet));
+        } catch {
+          // Wrong key or tampered packet -- silently drop
+          continue;
+        }
 
-        // ── Encrypted chat message ──────────────────────────────────────────
-        try {
-          const msg = JSON.parse(decrypt(packet));
-          if (msg.user !== currentUser) {
-            saveMessage(msg);
-            renderMessage(currentUser, msg);
-            const senderCfg = cfg.users.find(u => u.id === msg.user);
-            toaster.notify(buildNotification(msg, senderCfg));
+        // ── Peer command packet (has a "type" field) ─────────────────────
+        if (parsed.type) {
+          if (parsed.user !== currentUser) {
+            if (parsed.type === "clear") handleRemoteClear();
+            if (parsed.type === "alert") handleRemoteAlert(parsed);
           }
-        } catch { /* malformed or wrong-key packet -- silently drop */ }
+          continue;
+        }
+
+        // ── Chat message ─────────────────────────────────────────────────
+        if (parsed.user !== currentUser) {
+          saveMessage(parsed);
+          renderMessage(currentUser, parsed);
+          const senderCfg = cfg.users.find(u => u.id === parsed.user);
+          toaster.notify(buildNotification(parsed, senderCfg));
+        }
       }
     });
 
