@@ -145,10 +145,9 @@ sequenceDiagram
     participant B as Machine B
 
     Note over A: User types :alert <message>
-    A->>S: plain JSON { type: "alert", user, message, time }
-    S->>B: plain JSON (broadcast)
-    Note over B: Windows MessageBox popup dialog
-    Note over B: (terminal stays usable)
+    A->>S: ciphertext (type: "alert")
+    S->>B: ciphertext
+    Note over B: Decrypt → Show Windows popup
 ```
 
 ---
